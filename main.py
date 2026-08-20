@@ -1,0 +1,596 @@
+import os
+from datetime import datetime, timedelta
+from typing import Optional
+
+import chromadb
+import pandas as pd
+import requests
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+load_dotenv()
+
+API_KEY = os.getenv("QWEN_API_KEY", "sk-xxx")
+LLM_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
+LLM_MODEL = "qwen3.7-max"
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+CSV_FILE = os.path.join(BASE_DIR, "data", "fault_knowledge.csv")
+HISTORY_FILE = os.path.join(BASE_DIR, "data", "fault_records.csv")
+CHROMA_PATH = os.path.join(BASE_DIR, "chroma_data")
+COLLECTION_NAME = "fault_assistant_kb"
+STATIC_DIR = os.path.join(BASE_DIR, "static")
+TEMPLATE_DIR = os.path.join(BASE_DIR, "templates")
+INDEX_FILE = os.path.join(TEMPLATE_DIR, "index.html")
+DASHBOARD_FILE = os.path.join(TEMPLATE_DIR, "dashboard.html")
+DISTANCE_THRESHOLD = 1.1
+
+app = FastAPI(
+    title="Assembly Fault Assistant API",
+    description="RAG retrieval, history analytics, and LLM diagnosis",
+    version="2.0.0",
+)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+def load_fault_data() -> dict:
+    if not os.path.exists(CSV_FILE):
+        return {}
+
+    df = pd.read_csv(CSV_FILE, encoding="utf-8")
+    return {row["fault_code"]: row.to_dict() for _, row in df.iterrows()}
+
+
+FAULT_DATA = load_fault_data()
+
+
+def get_qwen_embedding(text: str):
+    headers = {"Authorization": f"Bearer {API_KEY}", "Content-Type": "application/json"}
+    body = {"model": "text-embedding-v2", "input": text}
+    response = requests.post(
+        "https://dashscope.aliyuncs.com/compatible-mode/v1/embeddings",
+        headers=headers,
+        json=body,
+        timeout=30,
+    )
+    response.raise_for_status()
+    return response.json()["data"][0]["embedding"]
+
+
+class QwenEmbeddingFunction:
+    def name(self):
+        return "qwen-embedding-v2"
+
+    def _embed(self, texts):
+        if isinstance(texts, str):
+            texts = [texts]
+        return [get_qwen_embedding(item) for item in texts]
+
+    def __call__(self, input):
+        return self._embed(input)
+
+    def embed_query(self, input):
+        return self._embed(input)
+
+    def embed_documents(self, input):
+        return self._embed(input)
+
+
+def get_collection():
+    if not os.path.exists(CHROMA_PATH):
+        return None
+
+    client = chromadb.PersistentClient(path=CHROMA_PATH)
+    try:
+        return client.get_collection(
+            name=COLLECTION_NAME,
+            embedding_function=QwenEmbeddingFunction(),
+        )
+    except Exception:
+        return None
+
+
+COLLECTION = get_collection()
+
+
+def normalize_text(value) -> str:
+    if pd.isna(value):
+        return ""
+    return str(value).replace("?", "")
+
+
+def load_history_df() -> pd.DataFrame:
+    if not os.path.exists(HISTORY_FILE):
+        return pd.DataFrame()
+
+    df = pd.read_csv(HISTORY_FILE, encoding="utf-8")
+    for column in ["machine_id", "machine_type", "fault_code", "severity", "system", "description", "status", "operator", "shift"]:
+        if column in df.columns:
+            df[column] = df[column].apply(normalize_text)
+
+    df["timestamp"] = pd.to_datetime(df["timestamp"])
+    df["downtime_min"] = pd.to_numeric(df["downtime_min"], errors="coerce").fillna(0)
+    return df
+
+
+def load_fault_df() -> pd.DataFrame:
+    if not os.path.exists(CSV_FILE):
+        return pd.DataFrame()
+
+    df = pd.read_csv(CSV_FILE, encoding="utf-8")
+    for column in df.columns:
+        df[column] = df[column].apply(normalize_text)
+    return df
+
+
+def recognize_fault(description: str):
+    if COLLECTION is None:
+        return None, None, None, None
+
+    results = COLLECTION.query(query_texts=[description], n_results=3)
+    top_distance = results["distances"][0][0]
+    top_meta = results["metadatas"][0][0]
+    top_doc = results["documents"][0][0]
+    top_id = results["ids"][0][0] if results.get("ids") else None
+
+    if top_distance > DISTANCE_THRESHOLD:
+        return None, top_doc, top_distance, top_id
+
+    return top_meta["fault_code"], top_doc, top_distance, top_id
+
+
+def is_high_severity(severity: Optional[str]) -> bool:
+    if not severity:
+        return False
+    text = str(severity).strip().lower()
+    return any(token in text for token in ["high", "critical", "高", "严重"])
+
+
+def filter_history(df: pd.DataFrame, days: Optional[int] = None, machine_id: Optional[str] = None, fault_code: Optional[str] = None) -> pd.DataFrame:
+    filtered = df.copy()
+    if filtered.empty:
+        return filtered
+
+    latest = filtered["timestamp"].max()
+    if days:
+        filtered = filtered[filtered["timestamp"] >= latest - timedelta(days=days - 1)]
+    if machine_id:
+        filtered = filtered[filtered["machine_id"] == machine_id]
+    if fault_code:
+        filtered = filtered[filtered["fault_code"] == fault_code.upper()]
+    return filtered
+
+
+def analyze_frequency(fault_code: str, machine_id: Optional[str] = None) -> Optional[dict]:
+    df = load_history_df()
+    if df.empty:
+        return None
+
+    code_df = df[df["fault_code"] == fault_code]
+    if code_df.empty:
+        return {"note": "暂无历史记录", "is_frequent": False}
+
+    latest = df["timestamp"].max()
+    last7 = code_df[code_df["timestamp"] >= latest - timedelta(days=7)]
+    machine_recent = pd.DataFrame()
+    if machine_id:
+        machine_recent = df[
+            (df["machine_id"] == machine_id) &
+            (df["timestamp"] >= latest - timedelta(days=30))
+        ]
+
+    result = {
+        "fault_code": fault_code,
+        "total_count": int(len(code_df)),
+        "last_7_days": int(len(last7)),
+        "avg_downtime_min": round(float(code_df["downtime_min"].mean()), 1),
+        "max_downtime_min": int(code_df["downtime_min"].max()),
+        "affected_machines": code_df["machine_id"].astype(str).unique().tolist(),
+        "is_frequent": len(last7) >= 3,
+    }
+    if machine_id:
+        result["machine_30days_faults"] = int(len(machine_recent))
+        result["machine_30days_downtime_min"] = int(machine_recent["downtime_min"].sum())
+    return result
+
+
+def build_priority_alert(fault_info: dict, frequency: Optional[dict]) -> Optional[dict]:
+    frequent = bool(frequency and frequency.get("is_frequent"))
+    high_severity = is_high_severity(fault_info.get("severity"))
+
+    if not frequent and not high_severity:
+        return None
+
+    return {
+        "level": "high" if high_severity else "warning",
+        "title": "高优先级风险提醒" if high_severity else "频发故障提醒",
+        "message": (
+            "该故障风险较高，请先停机、断电并完成安全隔离，再继续排查。"
+            if high_severity else
+            "该故障近期反复出现，建议优先复核重复根因。"
+        ),
+        "actions": [
+            "先停机",
+            "先断电",
+            "先检查安全隔离",
+        ] + (["复核近 7 天重复故障点"] if frequent else []),
+    }
+
+
+def split_text_items(text: str) -> list[str]:
+    cleaned = normalize_text(text)
+    if not cleaned:
+        return []
+    parts = cleaned.replace("；", "\n").replace("。", "\n").replace("/", "\n").splitlines()
+    return [part.strip(" 1234567890.-") for part in parts if part.strip()]
+
+
+def parse_diagnosis_sections(text: str, fault_info: dict, frequency: Optional[dict]) -> dict:
+    sections = {
+        "fault_judgment": [],
+        "possible_causes": [],
+        "handling_steps": [],
+        "safety_notes": [],
+        "tools_needed": [],
+    }
+
+    heading_map = {
+        "故障判断": "fault_judgment",
+        "故障分析": "fault_judgment",
+        "可能原因": "possible_causes",
+        "原因": "possible_causes",
+        "处理步骤": "handling_steps",
+        "处理建议": "handling_steps",
+        "安全提醒": "safety_notes",
+        "安全注意": "safety_notes",
+        "所需工具": "tools_needed",
+        "工具": "tools_needed",
+    }
+
+    current = "fault_judgment"
+    for raw_line in (text or "").splitlines():
+        line = raw_line.strip(" -*")
+        if not line:
+            continue
+
+        normalized = line.replace("：", ":")
+        switched = False
+        for heading, target in heading_map.items():
+            if normalized.startswith(heading):
+                current = target
+                switched = True
+                remainder = normalized.split(":", 1)[1].strip() if ":" in normalized else ""
+                if remainder:
+                    sections[current].append(remainder)
+                break
+
+        if switched:
+            continue
+
+        if any(token in normalized for token in ["安全", "断电", "停机", "防护", "隔离"]):
+            sections["safety_notes"].append(line)
+        elif any(token in normalized for token in ["工具", "扳手", "万用表", "测温", "手套"]):
+            sections["tools_needed"].append(line)
+        elif normalized[:1].isdigit():
+            sections["handling_steps"].append(line)
+        else:
+            sections[current].append(line)
+
+    if not sections["fault_judgment"]:
+        sections["fault_judgment"].append(f"识别故障代码为 {fault_info.get('fault_code', '--')}。")
+    if frequency and frequency.get("is_frequent"):
+        sections["fault_judgment"].insert(0, "近 7 天内重复出现，属于频发故障。")
+    if not sections["possible_causes"]:
+        sections["possible_causes"] = split_text_items(fault_info.get("cause", ""))
+    if not sections["handling_steps"]:
+        sections["handling_steps"] = split_text_items(fault_info.get("suggestion", ""))
+    if not sections["safety_notes"]:
+        sections["safety_notes"] = split_text_items(fault_info.get("safety_notes", ""))
+    if not sections["tools_needed"]:
+        sections["tools_needed"] = split_text_items(fault_info.get("tools_needed", ""))
+
+    for key, fallback in [
+        ("possible_causes", "暂无可能原因"),
+        ("handling_steps", "暂无处理步骤"),
+        ("safety_notes", "暂无安全提醒"),
+        ("tools_needed", "暂无所需工具"),
+    ]:
+        if not sections[key]:
+            sections[key] = [fallback]
+
+    return sections
+
+
+def build_diagnosis_basis(fault_info: dict, matched_doc: Optional[str], distance: Optional[float], frequency: Optional[dict], doc_id: Optional[str]) -> dict:
+    return {
+        "matched_fault_code": fault_info.get("fault_code"),
+        "knowledge_hit": (matched_doc or "")[:260],
+        "retrieval_distance": round(float(distance), 4) if distance is not None else None,
+        "retrieval_doc_id": doc_id,
+        "history_summary": {
+            "total_count": frequency.get("total_count", 0) if frequency else 0,
+            "last_7_days": frequency.get("last_7_days", 0) if frequency else 0,
+            "is_frequent": frequency.get("is_frequent", False) if frequency else False,
+        },
+        "standard_suggestion": fault_info.get("suggestion"),
+        "related_parts": fault_info.get("related_parts"),
+    }
+
+
+def get_machine_options(df: pd.DataFrame) -> list[str]:
+    if df.empty or "machine_id" not in df.columns:
+        return []
+    return sorted([item for item in df["machine_id"].dropna().astype(str).unique().tolist() if item])
+
+
+def get_fault_options(df: pd.DataFrame) -> list[str]:
+    if df.empty or "fault_code" not in df.columns:
+        return []
+    return sorted([item for item in df["fault_code"].dropna().astype(str).unique().tolist() if item])
+
+
+def get_trend_analytics(days: int = 30, machine_id: Optional[str] = None) -> dict:
+    df = filter_history(load_history_df(), days=days, machine_id=machine_id)
+    all_df = load_history_df()
+
+    payload = {
+        "filters": {"days": days, "machine_id": machine_id},
+        "machine_options": get_machine_options(all_df),
+        "fault_options": get_fault_options(all_df),
+        "daily_counts": [],
+        "daily_downtime": [],
+        "last_7_days": {"dates": [], "counts": []},
+        "top_faults": [],
+        "overview": {
+            "total_faults": 0,
+            "total_downtime": 0,
+            "frequent_faults": 0,
+            "active_machines": 0,
+        },
+    }
+
+    if df.empty:
+        return payload
+
+    df["date"] = df["timestamp"].dt.strftime("%Y-%m-%d")
+    daily_counts = df.groupby("date").size().reset_index(name="count").tail(12)
+    daily_downtime = df.groupby("date")["downtime_min"].sum().reset_index(name="downtime").tail(12)
+
+    latest = df["timestamp"].max()
+    last_7_base = latest - timedelta(days=6)
+    last_7_dates = [(last_7_base + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(7)]
+    last_7_map = df[df["timestamp"] >= last_7_base].groupby("date").size().to_dict()
+
+    fault_counts = df.groupby("fault_code").size().reset_index(name="count")
+    top_faults = (
+        df.groupby("fault_code")
+        .agg(count=("fault_code", "size"), downtime=("downtime_min", "sum"))
+        .reset_index()
+        .sort_values(["count", "downtime"], ascending=[False, False])
+        .head(8)
+    )
+
+    payload.update({
+        "daily_counts": daily_counts.to_dict(orient="records"),
+        "daily_downtime": daily_downtime.to_dict(orient="records"),
+        "last_7_days": {
+            "dates": last_7_dates,
+            "counts": [int(last_7_map.get(day, 0)) for day in last_7_dates],
+        },
+        "top_faults": top_faults.to_dict(orient="records"),
+        "overview": {
+            "total_faults": int(len(df)),
+            "total_downtime": int(df["downtime_min"].sum()),
+            "frequent_faults": int(len(fault_counts[fault_counts["count"] >= 3])),
+            "active_machines": int(df["machine_id"].nunique()),
+        },
+    })
+    return payload
+
+
+def get_records_payload(days: int = 30, machine_id: Optional[str] = None, fault_code: Optional[str] = None, limit: int = 20) -> dict:
+    all_df = load_history_df()
+    df = filter_history(all_df, days=days, machine_id=machine_id, fault_code=fault_code)
+    df = df.sort_values("timestamp", ascending=False)
+
+    records = []
+    for _, row in df.head(limit).iterrows():
+        records.append({
+            "timestamp": row["timestamp"].strftime("%Y-%m-%d %H:%M"),
+            "machine_id": row["machine_id"],
+            "fault_code": row["fault_code"],
+            "severity": row["severity"],
+            "downtime_min": int(row["downtime_min"]),
+            "operator": row["operator"],
+            "status": row["status"],
+            "description": row["description"],
+        })
+
+    return {
+        "filters": {
+            "days": days,
+            "machine_id": machine_id,
+            "fault_code": fault_code,
+            "limit": limit,
+        },
+        "machine_options": get_machine_options(all_df),
+        "fault_options": get_fault_options(all_df),
+        "records": records,
+        "total": int(len(df)),
+    }
+
+
+def call_llm(system_prompt: str, user_message: str, temperature: float = 0.3, max_tokens: int = 900):
+    headers = {"Authorization": f"Bearer {API_KEY}", "Content-Type": "application/json"}
+    body = {
+        "model": LLM_MODEL,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_message},
+        ],
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    try:
+        response = requests.post(LLM_URL, headers=headers, json=body, timeout=60)
+        data = response.json()
+        if "choices" not in data:
+            return f"[LLM failed] {data}", {}
+        return data["choices"][0]["message"]["content"], data.get("usage", {})
+    except requests.exceptions.Timeout:
+        return "[LLM timeout]", {}
+    except Exception as exc:
+        return f"[LLM exception] {str(exc)}", {}
+
+
+class DiagnoseRequest(BaseModel):
+    description: str = Field(..., min_length=2, description="故障描述")
+    machine_id: Optional[str] = Field(None, description="机台编号")
+    operator: Optional[str] = Field(None, description="操作员")
+
+
+@app.post("/diagnose")
+def diagnose(request: DiagnoseRequest):
+    fault_code, matched_doc, distance, doc_id = recognize_fault(request.description)
+    if fault_code is None:
+        return {
+            "success": False,
+            "message": "未能识别该故障，请补充设备、报警值、异味异响等信息。",
+            "hint": "建议补充更详细的现场描述。",
+        }
+
+    fault_info = FAULT_DATA.get(fault_code)
+    if fault_info is None:
+        return {
+            "success": False,
+            "message": f"已识别故障代码 {fault_code}，但基础数据缺失。",
+        }
+
+    frequency = analyze_frequency(fault_code, request.machine_id)
+    basis = build_diagnosis_basis(fault_info, matched_doc, distance, frequency, doc_id)
+
+    system_prompt = (
+        "你是一名资深汽车装配线设备维修工程师。"
+        "请严格依据提供的知识库文档、基础数据和历史统计输出结论。"
+        "请用中文输出，并按以下标题组织：故障判断、可能原因、处理步骤、安全提醒、所需工具。"
+        "处理步骤尽量写成清晰的分点。"
+    )
+
+    frequency_text = "暂无历史数据。"
+    if frequency and frequency.get("total_count", 0) > 0:
+        frequency_text = (
+            f"历史共出现 {frequency['total_count']} 次；"
+            f"最近 7 天 {frequency['last_7_days']} 次；"
+            f"平均停机 {frequency['avg_downtime_min']} 分钟；"
+            f"涉及机台 {', '.join(frequency['affected_machines'])}。"
+        )
+
+    user_prompt = f"""【工人描述】
+{request.description}
+
+【机台编号】
+{request.machine_id or '未提供'}
+
+【知识库匹配文档】
+{(matched_doc or '')[:800]}
+
+【基础数据】
+fault_code: {fault_info.get('fault_code')}
+system: {fault_info.get('system')}
+severity: {fault_info.get('severity')}
+description: {fault_info.get('description')}
+cause: {fault_info.get('cause')}
+suggestion: {fault_info.get('suggestion')}
+related_parts: {fault_info.get('related_parts')}
+safety_notes: {fault_info.get('safety_notes')}
+tools_needed: {fault_info.get('tools_needed')}
+
+【历史频发分析】
+{frequency_text}
+"""
+
+    llm_reply, usage = call_llm(system_prompt, user_prompt)
+    diagnosis_sections = parse_diagnosis_sections(llm_reply, fault_info, frequency)
+    priority_alert = build_priority_alert(fault_info, frequency)
+
+    return {
+        "success": True,
+        "fault_code": fault_code,
+        "severity": normalize_text(fault_info.get("severity")),
+        "system": normalize_text(fault_info.get("system")),
+        "description": normalize_text(fault_info.get("description")),
+        "diagnosis": llm_reply,
+        "diagnosis_sections": diagnosis_sections,
+        "priority_alert": priority_alert,
+        "basis": basis,
+        "retrieval": {
+            "distance": round(float(distance), 4),
+            "source": "ChromaDB semantic retrieval",
+        },
+        "frequency": frequency,
+        "llm_usage": usage,
+        "timestamp": datetime.now().isoformat(),
+    }
+
+
+@app.get("/query")
+def query(fault_code: str = Query(..., description="故障代码，例如 E2045")):
+    info = FAULT_DATA.get(fault_code.upper())
+    if not info:
+        raise HTTPException(status_code=404, detail=f"Fault code '{fault_code}' not found")
+    return {"found": True, "data": info}
+
+
+@app.get("/stats")
+def stats():
+    history_df = load_history_df()
+    return {
+        "knowledge_base": {
+            "available": COLLECTION is not None,
+            "count": COLLECTION.count() if COLLECTION else 0,
+        },
+        "fault_data_count": len(FAULT_DATA),
+        "history_records": int(len(history_df)),
+        "llm_configured": not API_KEY.startswith("sk-xxx"),
+    }
+
+
+@app.get("/health")
+def health():
+    return {
+        "status": "healthy" if (COLLECTION and FAULT_DATA) else "degraded",
+        "kb_connected": COLLECTION is not None,
+        "data_loaded": len(FAULT_DATA) > 0,
+        "llm_configured": not API_KEY.startswith("sk-xxx"),
+    }
+
+
+@app.get("/analytics/trends")
+def analytics_trends(
+    days: int = Query(30, ge=7, le=365, description="统计窗口天数"),
+    machine_id: Optional[str] = Query(None, description="机台筛选"),
+):
+    return get_trend_analytics(days=days, machine_id=machine_id)
+
+
+@app.get("/analytics/records")
+def analytics_records(
+    days: int = Query(30, ge=7, le=365),
+    machine_id: Optional[str] = Query(None),
+    fault_code: Optional[str] = Query(None),
+    limit: int = Query(20, ge=5, le=100),
+):
+    return get_records_payload(days=days, machine_id=machine_id, fault_code=fault_code, limit=limit)
+
+
+@app.get("/dashboard", include_in_schema=False)
+def dashboard():
+    return FileResponse(DASHBOARD_FILE)
+
+
+@app.get("/", include_in_schema=False)
+def frontend():
+    return FileResponse(INDEX_FILE)

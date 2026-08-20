@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>历史分析看板</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Noto+Sans+SC:wght@400;500;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="shell shell-wide">
+    <header class="masthead dashboard-head">
+      <div class="masthead-copy">
+        <p class="eyebrow">Analytics Dashboard</p>
+        <h1>历史分析看板</h1>
+        <p class="masthead-text">把趋势图、机台筛选、时间窗口和原始记录拆到一个独立页面里，让它更像真正的分析子系统，而不是附属展示区。</p>
+        <div class="masthead-actions">
+          <a class="button primary" href="/dashboard">刷新看板</a>
+          <a class="button secondary" href="/">返回诊断主页</a>
+        </div>
+      </div>
+      <div class="masthead-rail">
+        <article class="rail-card">
+          <span class="rail-label">数据源</span>
+          <strong>`fault_records.csv`</strong>
+          <p>页面加载时自动读取，图表和记录表会随数据变化。</p>
+        </article>
+        <article class="rail-card">
+          <span class="rail-label">当前日期</span>
+          <strong>2026-08-19</strong>
+          <p>图表会根据记录中的最新时间回推最近 7 天和筛选窗口。</p>
+        </article>
+      </div>
+    </header>
+
+    <main class="dashboard-layout">
+      <section class="panel filter-panel">
+        <div class="panel-head">
+          <div>
+            <p class="panel-tag">筛选器</p>
+            <h2>调整分析范围</h2>
+          </div>
+        </div>
+        <form id="dashboard-filter-form" class="filter-grid">
+          <label class="field-block">
+            <span>时间范围</span>
+            <select id="days-filter" name="days">
+              <option value="7">最近 7 天</option>
+              <option value="30" selected>最近 30 天</option>
+              <option value="90">最近 90 天</option>
+            </select>
+          </label>
+          <label class="field-block">
+            <span>机台筛选</span>
+            <select id="machine-filter" name="machine_id">
+              <option value="">全部机台</option>
+            </select>
+          </label>
+          <label class="field-block">
+            <span>故障代码</span>
+            <select id="fault-filter" name="fault_code">
+              <option value="">全部故障</option>
+            </select>
+          </label>
+          <div class="filter-actions">
+            <button class="button primary" type="submit">应用筛选</button>
+            <button class="button ghost" type="button" id="reset-filters">重置</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="panel overview-panel">
+        <div class="panel-head">
+          <div>
+            <p class="panel-tag">概览指标</p>
+            <h2>当前筛选摘要</h2>
+          </div>
+        </div>
+        <div class="snapshot-grid">
+          <article class="metric-card">
+            <span class="metric-label">故障总数</span>
+            <strong class="metric-value" id="overview-total-faults">--</strong>
+            <small>当前筛选范围</small>
+          </article>
+          <article class="metric-card">
+            <span class="metric-label">停机总时长</span>
+            <strong class="metric-value" id="overview-total-downtime">--</strong>
+            <small>单位：分钟</small>
+          </article>
+          <article class="metric-card">
+            <span class="metric-label">频发故障种类</span>
+            <strong class="metric-value" id="overview-frequent-faults">--</strong>
+            <small>出现次数 >= 3</small>
+          </article>
+          <article class="metric-card">
+            <span class="metric-label">涉及机台数</span>
+            <strong class="metric-value" id="overview-active-machines">--</strong>
+            <small>当前筛选结果</small>
+          </article>
+        </div>
+      </section>
+
+      <section class="panel charts-panel">
+        <div class="panel-head">
+          <div>
+            <p class="panel-tag">趋势分析</p>
+            <h2>图表视图</h2>
+          </div>
+        </div>
+        <div class="trend-grid">
+          <article class="chart-card">
+            <div class="chart-head">
+              <h3>每日故障次数</h3>
+              <span>按天统计</span>
+            </div>
+            <div class="bar-chart" id="count-chart"></div>
+          </article>
+          <article class="chart-card">
+            <div class="chart-head">
+              <h3>每日停机时长</h3>
+              <span>分钟</span>
+            </div>
+            <div class="bar-chart downtime" id="downtime-chart"></div>
+          </article>
+          <article class="chart-card">
+            <div class="chart-head">
+              <h3>最近 7 天频发趋势</h3>
+              <span>动态回推</span>
+            </div>
+            <div class="line-chart" id="seven-day-chart"></div>
+          </article>
+          <article class="chart-card">
+            <div class="chart-head">
+              <h3>高频故障排行</h3>
+              <span>按次数和停机时长排序</span>
+            </div>
+            <div class="ranking-list" id="top-faults"></div>
+          </article>
+        </div>
+      </section>
+
+      <section class="panel records-panel">
+        <div class="panel-head">
+          <div>
+            <p class="panel-tag">原始记录</p>
+            <h2>最近故障明细</h2>
+          </div>
+          <span class="panel-status" id="records-total">--</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>机台</th>
+                <th>故障代码</th>
+                <th>严重程度</th>
+                <th>停机时长</th>
+                <th>操作员</th>
+                <th>状态</th>
+              </tr>
+            </thead>
+            <tbody id="records-body">
+              <tr>
+                <td colspan="7">正在加载记录...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="/static/dashboard.js"></script>
+</body>
+</html>

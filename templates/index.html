@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>装配线异常处理助手</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Noto+Sans+SC:wght@400;500;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="shell shell-wide">
+    <header class="masthead">
+      <div class="masthead-copy">
+        <p class="eyebrow">Week 5 Integrated Prototype</p>
+        <h1>装配线异常处理助手</h1>
+        <p class="masthead-text">围绕“故障输入、知识检索、历史分析、风险判断、处理建议”五个环节，做一套更像工业系统原型的诊断工作台。</p>
+        <div class="masthead-actions">
+          <a class="button primary" href="#diagnose-panel">进入诊断流程</a>
+          <a class="button secondary" href="/dashboard">查看分析看板</a>
+        </div>
+      </div>
+      <div class="masthead-rail">
+        <article class="rail-card">
+          <span class="rail-label">系统定位</span>
+          <strong>工业异常处理原型</strong>
+          <p>更强调链路闭环，而不是单纯展示页面效果。</p>
+        </article>
+        <article class="rail-card">
+          <span class="rail-label">当前链路</span>
+          <strong>输入 -> 检索 -> 分析 -> 诊断</strong>
+          <p>突出 RAG、历史记录和大模型的协同方式。</p>
+        </article>
+      </div>
+    </header>
+
+    <section class="flow-strip">
+      <div class="flow-node active">1. 故障描述输入</div>
+      <div class="flow-node">2. 知识库检索</div>
+      <div class="flow-node">3. 历史频发分析</div>
+      <div class="flow-node">4. 风险优先级判断</div>
+      <div class="flow-node">5. 维修建议输出</div>
+    </section>
+
+    <main class="workspace">
+      <section class="panel input-panel" id="diagnose-panel">
+        <div class="panel-head">
+          <div>
+            <p class="panel-tag">诊断工作台</p>
+            <h2>输入现场故障现象</h2>
+          </div>
+          <span class="panel-status">知识增强模式</span>
+        </div>
+
+        <form id="diagnose-form" class="form-layout">
+          <label class="field-block field-wide">
+            <span>故障描述</span>
+            <textarea id="description" name="description" rows="7" placeholder="例如：冲压机 A3 主轴电机温度报警，温度表显示 87°C，风扇区域发烫，并伴随焦糊味。"></textarea>
+            <small>建议包含设备、报警值、异味异响、是否停机等现场信息。</small>
+          </label>
+          <label class="field-block">
+            <span>机台编号</span>
+            <input id="machine_id" name="machine_id" type="text" placeholder="例如：冲压机 A3">
+          </label>
+          <label class="field-block">
+            <span>操作员</span>
+            <input id="operator" name="operator" type="text" placeholder="例如：小李">
+          </label>
+          <div class="form-toolbar">
+            <button class="button primary" type="submit">生成诊断报告</button>
+            <button class="button ghost" type="button" id="fill-demo">填入演示案例</button>
+            <a class="button ghost" href="/dashboard">跳转图表看板</a>
+          </div>
+        </form>
+
+        <div class="status-strip" id="diagnose-status">等待输入故障描述</div>
+      </section>
+
+      <aside class="panel snapshot-panel">
+        <div class="panel-head">
+          <div>
+            <p class="panel-tag">系统概览</p>
+            <h2>运行状态</h2>
+          </div>
+        </div>
+        <div class="snapshot-grid">
+          <article class="metric-card">
+            <span class="metric-label">知识库条目</span>
+            <strong class="metric-value" id="kb-count">--</strong>
+            <small id="kb-state">加载中</small>
+          </article>
+          <article class="metric-card">
+            <span class="metric-label">故障知识卡</span>
+            <strong class="metric-value" id="fault-count">--</strong>
+            <small>用于标准建议</small>
+          </article>
+          <article class="metric-card">
+            <span class="metric-label">历史记录</span>
+            <strong class="metric-value" id="history-count">--</strong>
+            <small>用于趋势与频发判断</small>
+          </article>
+          <article class="metric-card">
+            <span class="metric-label">模型状态</span>
+            <strong class="metric-value" id="llm-state">--</strong>
+            <small id="health-state">正在检查</small>
+          </article>
+        </div>
+      </aside>
+
+      <section class="panel result-panel">
+        <div class="panel-head">
+          <div>
+            <p class="panel-tag">结果面板</p>
+            <h2>诊断输出</h2>
+          </div>
+        </div>
+
+        <div class="empty-state" id="result-empty">
+          <h3>还没有诊断结果</h3>
+          <p>提交故障描述后，这里会生成风险提醒、分步卡片、诊断依据和完整报告。</p>
+        </div>
+
+        <div class="result-content hidden" id="result-content">
+          <div class="priority-alert hidden" id="priority-alert">
+            <div>
+              <p class="priority-kicker" id="priority-title">高优先级提醒</p>
+              <h3 id="priority-message">请先停机、断电并完成安全隔离。</h3>
+            </div>
+            <div class="priority-actions" id="priority-actions"></div>
+          </div>
+
+          <div class="summary-grid">
+            <article class="summary-card emphasis">
+              <span>故障代码</span>
+              <strong id="fault-code">--</strong>
+            </article>
+            <article class="summary-card">
+              <span>严重程度</span>
+              <strong id="fault-severity">--</strong>
+            </article>
+            <article class="summary-card">
+              <span>所属系统</span>
+              <strong id="fault-system">--</strong>
+            </article>
+            <article class="summary-card">
+              <span>检索距离</span>
+              <strong id="fault-distance">--</strong>
+            </article>
+          </div>
+
+          <div class="split-grid">
+            <article class="info-card">
+              <h3>基础说明</h3>
+              <p id="fault-description">--</p>
+            </article>
+            <article class="info-card">
+              <h3>历史频发信号</h3>
+              <div class="signal-grid">
+                <div><span>历史次数</span><strong id="freq-total">--</strong></div>
+                <div><span>最近 7 天</span><strong id="freq-week">--</strong></div>
+                <div><span>平均停机</span><strong id="freq-avg">--</strong></div>
+                <div><span>风险信号</span><strong id="freq-flag">--</strong></div>
+              </div>
+              <p class="hint-text" id="freq-note">等待诊断结果</p>
+            </article>
+          </div>
+
+          <section class="panel-subsection">
+            <div class="subsection-head">
+              <p class="panel-tag">执行卡片</p>
+              <h3>一线可直接参考</h3>
+            </div>
+            <div class="cards-grid">
+              <article class="step-card">
+                <h4>故障判断</h4>
+                <ul id="card-judgment"></ul>
+              </article>
+              <article class="step-card">
+                <h4>可能原因</h4>
+                <ul id="card-causes"></ul>
+              </article>
+              <article class="step-card">
+                <h4>处理步骤</h4>
+                <ul id="card-steps"></ul>
+              </article>
+              <article class="step-card">
+                <h4>安全提醒</h4>
+                <ul id="card-safety"></ul>
+              </article>
+              <article class="step-card card-span">
+                <h4>所需工具</h4>
+                <ul id="card-tools"></ul>
+              </article>
+            </div>
+          </section>
+
+          <section class="panel-subsection">
+            <div class="subsection-head">
+              <p class="panel-tag">诊断依据</p>
+              <h3>让判断过程更可解释</h3>
+            </div>
+            <div class="basis-grid">
+              <article class="basis-card">
+                <h4>知识检索命中</h4>
+                <p id="basis-knowledge">--</p>
+              </article>
+              <article class="basis-card">
+                <h4>历史分析摘要</h4>
+                <p id="basis-history">--</p>
+              </article>
+              <article class="basis-card">
+                <h4>标准处理建议</h4>
+                <p id="basis-suggestion">--</p>
+              </article>
+              <article class="basis-card">
+                <h4>涉及部件</h4>
+                <p id="basis-parts">--</p>
+              </article>
+            </div>
+          </section>
+
+          <article class="report-card">
+            <div class="report-head">
+              <h3>完整诊断报告</h3>
+              <span id="report-time">--</span>
+            </div>
+            <pre id="diagnosis-text"></pre>
+          </article>
+        </div>
+      </section>
+
+      <section class="panel utility-panel">
+        <div class="panel-head">
+          <div>
+            <p class="panel-tag">快速查询</p>
+            <h2>按故障代码调取知识卡</h2>
+          </div>
+        </div>
+        <form id="query-form" class="query-form">
+          <input id="fault_query" name="fault_query" type="text" placeholder="输入故障代码，例如 E2045">
+          <button class="button secondary" type="submit">立即查询</button>
+        </form>
+        <div class="query-card hidden" id="query-card">
+          <div class="query-title">
+            <strong id="query-code">--</strong>
+            <span id="query-system">--</span>
+          </div>
+          <p id="query-description">--</p>
+          <dl class="query-details">
+            <div><dt>严重程度</dt><dd id="query-severity">--</dd></div>
+            <div><dt>处理建议</dt><dd id="query-suggestion">--</dd></div>
+            <div><dt>相关部件</dt><dd id="query-parts">--</dd></div>
+            <div><dt>安全注意</dt><dd id="query-safety">--</dd></div>
+          </dl>
+        </div>
+        <div class="status-strip subtle" id="query-status">输入故障代码后，这里会返回标准知识卡片</div>
+      </section>
+    </main>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
