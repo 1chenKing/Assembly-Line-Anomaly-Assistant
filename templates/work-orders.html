@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>工单跟踪</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@600;700;800&family=Noto+Sans+SC:wght@400;500;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <span class="brand-mark">间</span>
+      <div><strong>异常处置台</strong><small>装配线 · 车间</small></div>
+    </div>
+    <a class="sidebar-cta" href="/">+ 发起报障</a>
+    <nav class="sidebar-nav">
+      <a href="/"><span>处置台</span></a>
+      <a href="/work-orders" class="active"><span>工单看板</span></a>
+      <a href="/catalog"><span>故障字典</span></a>
+      <a href="/dashboard"><span>趋势看板</span></a>
+    </nav>
+    <div class="sidebar-foot"><span>安全提示</span><b>先停机 · 先断电 · 先隔离</b></div>
+  </aside>
+
+  <div class="shell shell-wide">
+    <header class="board-top">
+      <div class="board-title">
+        <p class="board-kicker">工单跟踪</p>
+        <h1>报修工单</h1>
+        <div class="board-badges">
+          <span>数据源：work_orders.json</span>
+        </div>
+      </div>
+      <div class="board-status">
+        <div class="status-block">
+          <span>待处理</span>
+          <strong id="summary-pending">--</strong>
+        </div>
+        <div class="status-block">
+          <span>处理中</span>
+          <strong id="summary-processing">--</strong>
+        </div>
+        <div class="status-block">
+          <span>已闭环</span>
+          <strong id="summary-resolved">--</strong>
+        </div>
+      </div>
+    </header>
+
+    <main class="board-grid dashboard-grid">
+      <section class="panel filter-panel">
+        <div class="panel-head">
+          <div>
+            <p class="panel-tag">筛选</p>
+            <h2>找工单</h2>
+          </div>
+        </div>
+        <form id="wo-filter-form" class="form-layout">
+          <label class="field-block">
+            <span>状态</span>
+            <select id="status-filter" name="status">
+              <option value="">全部状态</option>
+              <option value="待处理">待处理</option>
+              <option value="处理中">处理中</option>
+              <option value="已修复">已修复</option>
+              <option value="已关闭">已关闭</option>
+            </select>
+          </label>
+          <label class="field-block">
+            <span>机台</span>
+            <select id="machine-filter" name="machine_id">
+              <option value="">全部机台</option>
+            </select>
+          </label>
+          <label class="field-block">
+            <span>报修人</span>
+            <select id="operator-filter" name="operator">
+              <option value="">全部报修人</option>
+            </select>
+          </label>
+          <label class="field-block">
+            <span>故障代码</span>
+            <input id="fault-filter" name="fault_code" type="text" placeholder="例如 E2045">
+          </label>
+          <div class="form-toolbar field-wide">
+            <button class="button primary" type="submit">应用筛选</button>
+            <button class="button ghost" type="button" id="reset-filters">重置</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="panel records-panel">
+        <div class="panel-head">
+          <div>
+            <p class="panel-tag">工单列表</p>
+            <h2>报修明细</h2>
+          </div>
+          <span class="panel-status" id="records-total">--</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>工单号</th>
+                <th>时间</th>
+                <th>机台</th>
+                <th>故障代码</th>
+                <th>严重程度</th>
+                <th>报修人</th>
+                <th>状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="wo-body">
+              <tr><td colspan="8">正在加载...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="/static/work-orders.js"></script>
+</body>
+</html>

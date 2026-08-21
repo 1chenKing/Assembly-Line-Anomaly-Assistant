@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>处置结果</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@600;700;800&family=Noto+Sans+SC:wght@400;500;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <span class="brand-mark">间</span>
+      <div><strong>异常处置台</strong><small>装配线 · 车间</small></div>
+    </div>
+    <a class="sidebar-cta" href="/">+ 发起报障</a>
+    <nav class="sidebar-nav">
+      <a href="/"><span>处置台</span></a>
+      <a href="/work-orders"><span>工单看板</span></a>
+      <a href="/catalog"><span>故障字典</span></a>
+      <a href="/dashboard"><span>趋势看板</span></a>
+    </nav>
+    <div class="sidebar-foot"><span>安全提示</span><b>先停机 · 先断电 · 先隔离</b></div>
+  </aside>
+
+  <div class="shell shell-wide">
+    <header class="result-head">
+      <div>
+        <p class="board-kicker">处置结果</p>
+        <h1>故障详情</h1>
+      </div>
+      <div class="result-actions">
+        <a class="button ghost" href="/">返回首页</a>
+        <a class="button primary" href="/">再来一单</a>
+      </div>
+    </header>
+
+    <div class="wo-bar hidden" id="wo-bar">
+      <div class="wo-bar-id">
+        <span>工单号</span>
+        <strong id="wo-id">--</strong>
+      </div>
+      <div class="wo-bar-status">
+        <span>状态</span>
+        <strong id="wo-status">--</strong>
+      </div>
+      <div class="wo-bar-meta">
+        <span>机台</span>
+        <strong id="wo-machine">--</strong>
+      </div>
+      <div class="wo-bar-meta">
+        <span>报修人</span>
+        <strong id="wo-operator">--</strong>
+      </div>
+      <div class="wo-bar-actions" id="wo-actions"></div>
+    </div>
+
+    <main class="panel result-page">
+      <div class="priority-alert hidden" id="priority-alert">
+        <div>
+          <p class="priority-kicker" id="priority-title">风险提醒</p>
+          <h3 id="priority-message">--</h3>
+        </div>
+        <div class="priority-actions" id="priority-actions"></div>
+      </div>
+
+      <div class="summary-grid">
+        <article class="summary-card emphasis">
+          <span>故障代码</span>
+          <strong id="fault-code">--</strong>
+        </article>
+        <article class="summary-card">
+          <span>严重程度</span>
+          <strong id="fault-severity">--</strong>
+        </article>
+        <article class="summary-card">
+          <span>所属系统</span>
+          <strong id="fault-system">--</strong>
+        </article>
+        <article class="summary-card">
+          <span>检索距离</span>
+          <strong id="fault-distance">--</strong>
+        </article>
+      </div>
+
+      <div class="split-grid">
+        <article class="info-card">
+          <h3>基础说明</h3>
+          <p id="fault-description">--</p>
+        </article>
+        <article class="info-card">
+          <h3>历史频发</h3>
+          <div class="signal-grid">
+            <div><span>历史次数</span><strong id="freq-total">--</strong></div>
+            <div><span>最近 7 天</span><strong id="freq-week">--</strong></div>
+            <div><span>平均停机</span><strong id="freq-avg">--</strong></div>
+            <div><span>风险标记</span><strong id="freq-flag">--</strong></div>
+          </div>
+          <p class="hint-text" id="freq-note">--</p>
+        </article>
+      </div>
+
+      <section class="panel-subsection">
+        <div class="subsection-head">
+          <div>
+            <p class="panel-tag">执行卡片</p>
+            <h3>按顺序处理</h3>
+          </div>
+        </div>
+        <div class="cards-grid">
+          <article class="step-card">
+            <h4>故障判断</h4>
+            <ul id="card-judgment"></ul>
+          </article>
+          <article class="step-card">
+            <h4>可能原因</h4>
+            <ul id="card-causes"></ul>
+          </article>
+          <article class="step-card">
+            <h4>处理步骤</h4>
+            <ul id="card-steps"></ul>
+          </article>
+          <article class="step-card">
+            <h4>安全提醒</h4>
+            <ul id="card-safety"></ul>
+          </article>
+          <article class="step-card card-span">
+            <h4>所需工具</h4>
+            <ul id="card-tools"></ul>
+          </article>
+        </div>
+      </section>
+
+      <section class="panel-subsection">
+        <div class="subsection-head">
+          <div>
+            <p class="panel-tag">诊断依据</p>
+            <h3>可追溯</h3>
+          </div>
+        </div>
+        <div class="basis-grid">
+          <article class="basis-card">
+            <h4>知识检索命中</h4>
+            <p id="basis-knowledge">--</p>
+          </article>
+          <article class="basis-card">
+            <h4>历史分析摘要</h4>
+            <p id="basis-history">--</p>
+          </article>
+          <article class="basis-card">
+            <h4>标准处理建议</h4>
+            <p id="basis-suggestion">--</p>
+          </article>
+          <article class="basis-card">
+            <h4>涉及部件</h4>
+            <p id="basis-parts">--</p>
+          </article>
+        </div>
+      </section>
+
+      <article class="report-card">
+        <div class="report-head">
+          <h3>完整处置单</h3>
+          <span id="report-time">--</span>
+        </div>
+        <pre id="diagnosis-text"></pre>
+      </article>
+    </main>
+  </div>
+  <script src="/static/result.js"></script>
+</body>
+</html>

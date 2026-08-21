@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>故障字典</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@600;700;800&family=Noto+Sans+SC:wght@400;500;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <span class="brand-mark">间</span>
+      <div><strong>异常处置台</strong><small>装配线 · 车间</small></div>
+    </div>
+    <a class="sidebar-cta" href="/">+ 发起报障</a>
+    <nav class="sidebar-nav">
+      <a href="/"><span>处置台</span></a>
+      <a href="/work-orders"><span>工单看板</span></a>
+      <a href="/catalog" class="active"><span>故障字典</span></a>
+      <a href="/dashboard"><span>趋势看板</span></a>
+    </nav>
+    <div class="sidebar-foot"><span>安全提示</span><b>先停机 · 先断电 · 先隔离</b></div>
+  </aside>
+
+  <div class="shell shell-wide">
+    <header class="board-top">
+      <div class="board-title">
+        <p class="board-kicker">故障字典</p>
+        <h1>标准知识卡</h1>
+        <div class="board-badges">
+          <span>共 <strong id="badge-total">--</strong> 条</span>
+        </div>
+      </div>
+      <div class="board-status">
+        <div class="status-block">
+          <span>高危</span>
+          <strong id="badge-high">--</strong>
+        </div>
+        <div class="status-block">
+          <span>中危</span>
+          <strong id="badge-mid">--</strong>
+        </div>
+        <div class="status-block">
+          <span>低危</span>
+          <strong id="badge-low">--</strong>
+        </div>
+      </div>
+    </header>
+
+    <section class="panel catalog-toolbar">
+      <form id="catalog-search-form" class="catalog-search">
+        <input id="catalog-q" type="text" placeholder="按代码 / 系统 / 关键词搜索，例如：电机、E2045、气动">
+        <button class="button secondary" type="submit">搜索</button>
+      </form>
+      <div class="sev-filters" id="sev-filters">
+        <button class="sev-chip" data-sev="">全部</button>
+        <button class="sev-chip" data-sev="高">高危</button>
+        <button class="sev-chip" data-sev="中">中危</button>
+        <button class="sev-chip" data-sev="低">低危</button>
+      </div>
+    </section>
+
+    <main class="catalog-grid" id="catalog-grid">
+      <div class="empty-state">正在加载故障字典...</div>
+    </main>
+  </div>
+  <script src="/static/catalog.js"></script>
+</body>
+</html>

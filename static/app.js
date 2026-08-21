@@ -1,37 +1,21 @@
 const els = {
+  topTodayCount: document.getElementById("top-today-count"),
+  topPendingCount: document.getElementById("top-pending-count"),
   diagnoseForm: document.getElementById("diagnose-form"),
   diagnoseStatus: document.getElementById("diagnose-status"),
   fillDemo: document.getElementById("fill-demo"),
+  clearDraft: document.getElementById("clear-draft"),
   description: document.getElementById("description"),
+  voiceToggle: document.getElementById("voice-toggle"),
+  voiceHint: document.getElementById("voice-hint"),
   machineId: document.getElementById("machine_id"),
   operator: document.getElementById("operator"),
-  resultEmpty: document.getElementById("result-empty"),
-  resultContent: document.getElementById("result-content"),
-  priorityAlert: document.getElementById("priority-alert"),
-  priorityTitle: document.getElementById("priority-title"),
-  priorityMessage: document.getElementById("priority-message"),
-  priorityActions: document.getElementById("priority-actions"),
-  faultCode: document.getElementById("fault-code"),
-  faultSeverity: document.getElementById("fault-severity"),
-  faultSystem: document.getElementById("fault-system"),
-  faultDistance: document.getElementById("fault-distance"),
-  faultDescription: document.getElementById("fault-description"),
-  diagnosisText: document.getElementById("diagnosis-text"),
-  reportTime: document.getElementById("report-time"),
-  freqTotal: document.getElementById("freq-total"),
-  freqWeek: document.getElementById("freq-week"),
-  freqAvg: document.getElementById("freq-avg"),
-  freqFlag: document.getElementById("freq-flag"),
-  freqNote: document.getElementById("freq-note"),
-  cardJudgment: document.getElementById("card-judgment"),
-  cardCauses: document.getElementById("card-causes"),
-  cardSteps: document.getElementById("card-steps"),
-  cardSafety: document.getElementById("card-safety"),
-  cardTools: document.getElementById("card-tools"),
-  basisKnowledge: document.getElementById("basis-knowledge"),
-  basisHistory: document.getElementById("basis-history"),
-  basisSuggestion: document.getElementById("basis-suggestion"),
-  basisParts: document.getElementById("basis-parts"),
+  woPending: document.getElementById("wo-pending"),
+  woProcessing: document.getElementById("wo-processing"),
+  woResolved: document.getElementById("wo-resolved"),
+  woToday: document.getElementById("wo-today"),
+  recentList: document.getElementById("recent-list"),
+  recentTotal: document.getElementById("recent-total"),
   queryForm: document.getElementById("query-form"),
   queryStatus: document.getElementById("query-status"),
   queryInput: document.getElementById("fault_query"),
@@ -43,12 +27,18 @@ const els = {
   querySuggestion: document.getElementById("query-suggestion"),
   queryParts: document.getElementById("query-parts"),
   querySafety: document.getElementById("query-safety"),
-  kbCount: document.getElementById("kb-count"),
-  kbState: document.getElementById("kb-state"),
-  faultCount: document.getElementById("fault-count"),
-  historyCount: document.getElementById("history-count"),
-  llmState: document.getElementById("llm-state"),
-  healthState: document.getElementById("health-state")
+  queryReport: document.getElementById("query-report")
+};
+
+const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recognition = null;
+let isListening = false;
+
+const STATUS_TONE = {
+  "待处理": "status-pending",
+  "处理中": "status-processing",
+  "已修复": "status-resolved",
+  "已关闭": "status-closed"
 };
 
 function fmt(value, fallback = "--") {
@@ -58,11 +48,8 @@ function fmt(value, fallback = "--") {
 function setStatus(node, text, tone = "default") {
   node.textContent = text;
   node.className = tone === "subtle" ? "status-strip subtle" : "status-strip";
-  if (tone === "error") {
-    node.classList.add("status-error");
-  } else if (tone === "loading") {
-    node.classList.add("status-loading");
-  }
+  if (tone === "error") node.classList.add("status-error");
+  if (tone === "loading") node.classList.add("status-loading");
 }
 
 function renderList(container, items, fallback) {
@@ -78,7 +65,14 @@ function formatTimestamp(raw) {
   if (!raw) return "--";
   const date = new Date(raw);
   if (Number.isNaN(date.getTime())) return raw;
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  return `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+function statusBadge(status) {
+  const span = document.createElement("span");
+  span.className = `status-badge ${STATUS_TONE[status] || "status-pending"}`;
+  span.textContent = status || "待处理";
+  return span;
 }
 
 async function loadStats() {
@@ -86,85 +80,144 @@ async function loadStats() {
     const [statsResp, healthResp] = await Promise.all([fetch("/stats"), fetch("/health")]);
     const stats = await statsResp.json();
     const health = await healthResp.json();
+    const wo = stats.work_orders || {};
 
-    els.kbCount.textContent = fmt(stats.knowledge_base?.count);
-    els.kbState.textContent = stats.knowledge_base?.available ? "知识库已连接" : "知识库未连接";
-    els.faultCount.textContent = fmt(stats.fault_data_count);
-    els.historyCount.textContent = fmt(stats.history_records);
-    els.llmState.textContent = stats.llm_configured ? "已就绪" : "未配置";
-    els.healthState.textContent = health.status === "healthy" ? "服务正常" : "服务降级";
+    els.woPending.textContent = fmt(wo.pending, "0");
+    els.woProcessing.textContent = fmt(wo.processing, "0");
+    els.woResolved.textContent = fmt(wo.resolved, "0");
+    els.woToday.textContent = fmt(wo.today_new, "0");
+    els.topTodayCount.textContent = fmt(wo.today_new, "0");
+    els.topPendingCount.textContent = fmt(wo.pending, "0");
   } catch (error) {
-    els.kbState.textContent = "状态读取失败";
-    els.healthState.textContent = "请检查后端服务";
+    els.woPending.textContent = "--";
+    els.woToday.textContent = "--";
   }
 }
 
-function renderPriorityAlert(alert) {
-  if (!alert) {
-    els.priorityAlert.classList.add("hidden");
-    els.priorityAlert.classList.remove("warning", "high");
+async function loadRecentWorkOrders() {
+  try {
+    const response = await fetch("/api/work-orders?limit=6");
+    if (!response.ok) throw new Error("load failed");
+    const data = await response.json();
+    els.recentTotal.textContent = `共 ${data.total || 0} 条`;
+
+    if (!data.orders || !data.orders.length) {
+      els.recentList.innerHTML = `<div class="empty-state small">还没有报修记录，描述现象就能领到处置单 <button class="empty-cta" type="button" id="recent-cta">去报一单</button></div>`;
+      document.getElementById("recent-cta")?.addEventListener("click", () => {
+        document.getElementById("diagnose-panel").scrollIntoView({ behavior: "smooth" });
+        els.description.focus();
+      });
+      return;
+    }
+
+    els.recentList.innerHTML = "";
+    data.orders.forEach((order) => {
+      const item = document.createElement("a");
+      item.className = "wo-item";
+      item.href = `/result?wo_id=${encodeURIComponent(order.wo_id)}`;
+      item.innerHTML = `
+        <div class="wo-item-head">
+          <span class="wo-id">${order.wo_id}</span>
+          ${statusBadge(order.status).outerHTML}
+        </div>
+        <p class="wo-desc">${order.description || "--"}</p>
+        <div class="wo-meta">
+          <span>${order.machine_id || "未填机台"}</span>
+          <span>${order.fault_code || "未识别"}</span>
+          <span>${formatTimestamp(order.created_at)}</span>
+        </div>
+      `;
+      els.recentList.appendChild(item);
+    });
+  } catch (error) {
+    els.recentList.innerHTML = `<div class="empty-state small">最近报修读取失败</div>`;
+  }
+}
+
+function setupVoiceInput() {
+  if (!els.voiceToggle || !els.voiceHint) return;
+
+  if (!SpeechRecognition) {
+    els.voiceToggle.disabled = true;
+    els.voiceToggle.textContent = "浏览器不支持语音输入";
+    els.voiceHint.textContent = "请使用 Chrome 或 Edge 打开";
     return;
   }
 
-  els.priorityAlert.classList.remove("hidden");
-  els.priorityAlert.classList.remove("warning", "high");
-  els.priorityAlert.classList.add(alert.level || "warning");
-  els.priorityTitle.textContent = alert.title || "风险提醒";
-  els.priorityMessage.textContent = alert.message || "请优先完成安全动作。";
-  els.priorityActions.innerHTML = "";
+  recognition = new SpeechRecognition();
+  recognition.lang = "zh-CN";
+  recognition.continuous = false;
+  recognition.interimResults = true;
 
-  (alert.actions || []).forEach((action) => {
-    const tag = document.createElement("span");
-    tag.textContent = action;
-    els.priorityActions.appendChild(tag);
+  recognition.onstart = () => {
+    isListening = true;
+    els.voiceToggle.textContent = "正在听写...";
+    els.voiceHint.textContent = "请直接描述现场情况";
+  };
+
+  recognition.onresult = (event) => {
+    let finalText = "";
+    let interimText = "";
+    for (let i = event.resultIndex; i < event.results.length; i += 1) {
+      const transcript = event.results[i][0].transcript;
+      if (event.results[i].isFinal) finalText += transcript;
+      else interimText += transcript;
+    }
+
+    if (finalText) {
+      els.description.value = `${els.description.value}${els.description.value ? " " : ""}${finalText.trim()}`;
+    }
+    els.voiceHint.textContent = interimText ? `识别中：${interimText.trim()}` : "识别完成，已写入描述";
+  };
+
+  recognition.onerror = (event) => {
+    isListening = false;
+    els.voiceToggle.textContent = "点击说话";
+    els.voiceHint.textContent = `语音识别失败：${event.error}`;
+  };
+
+  recognition.onend = () => {
+    isListening = false;
+    els.voiceToggle.textContent = "点击说话";
+    if (els.voiceHint.textContent === "请直接描述现场情况") {
+      els.voiceHint.textContent = "建议直接说设备、报警值、是否停机。";
+    }
+  };
+
+  els.voiceToggle.addEventListener("click", () => {
+    if (isListening) {
+      recognition.stop();
+      return;
+    }
+    try {
+      recognition.start();
+    } catch (error) {
+      els.voiceHint.textContent = "语音服务暂时无法启动，请重试";
+    }
   });
 }
 
-function renderBasis(basis) {
-  const history = basis?.history_summary || {};
-  els.basisKnowledge.textContent = basis?.knowledge_hit || "暂无命中文档摘要";
-  els.basisHistory.textContent = `历史 ${history.total_count || 0} 次，最近 7 天 ${history.last_7_days || 0} 次，${history.is_frequent ? "属于频发故障" : "频次正常"}`;
-  els.basisSuggestion.textContent = basis?.standard_suggestion || "暂无标准建议";
-  els.basisParts.textContent = basis?.related_parts || "暂无相关部件信息";
-}
-
-function showResult(data) {
-  els.resultEmpty.classList.add("hidden");
-  els.resultContent.classList.remove("hidden");
-
-  renderPriorityAlert(data.priority_alert);
-
-  els.faultCode.textContent = fmt(data.fault_code);
-  els.faultSeverity.textContent = fmt(data.severity);
-  els.faultSystem.textContent = fmt(data.system);
-  els.faultDistance.textContent = fmt(data.retrieval?.distance);
-  els.faultDescription.textContent = fmt(data.description, "未返回基础说明");
-  els.diagnosisText.textContent = fmt(data.diagnosis, "未返回诊断内容");
-  els.reportTime.textContent = formatTimestamp(data.timestamp);
-
-  const frequency = data.frequency || {};
-  els.freqTotal.textContent = fmt(frequency.total_count, "0");
-  els.freqWeek.textContent = fmt(frequency.last_7_days, "0");
-  els.freqAvg.textContent = frequency.avg_downtime_min ? `${frequency.avg_downtime_min} 分钟` : "--";
-  els.freqFlag.textContent = frequency.is_frequent ? "频发" : "正常";
-  els.freqNote.textContent = Array.isArray(frequency.affected_machines) && frequency.affected_machines.length
-    ? `涉及机台：${frequency.affected_machines.join("、")}`
-    : "暂无历史频发信号";
-
-  const sections = data.diagnosis_sections || {};
-  renderList(els.cardJudgment, sections.fault_judgment, "暂无故障判断");
-  renderList(els.cardCauses, sections.possible_causes, "暂无可能原因");
-  renderList(els.cardSteps, sections.handling_steps, "暂无处理步骤");
-  renderList(els.cardSafety, sections.safety_notes, "暂无安全提醒");
-  renderList(els.cardTools, sections.tools_needed, "暂无所需工具");
-  renderBasis(data.basis);
-}
-
-els.fillDemo.addEventListener("click", () => {
-  els.description.value = "冲压机 A3 主轴电机温度报警，温度表显示 87°C，风扇区域明显发烫，并伴随焦糊味。";
+els.fillDemo?.addEventListener("click", () => {
+  els.description.value = "冲压机 A3 主轴电机温度报警，87°C，伴随焦糊味，设备已自动停机。";
   els.machineId.value = "冲压机 A3";
   els.operator.value = "小李";
-  setStatus(els.diagnoseStatus, "演示案例已填入，可以直接提交");
+  setStatus(els.diagnoseStatus, "示例已填入，可以直接提交", "subtle");
+});
+
+els.clearDraft?.addEventListener("click", () => {
+  els.description.value = "";
+  els.machineId.value = "";
+  els.operator.value = "";
+  setStatus(els.diagnoseStatus, "已清空输入内容", "subtle");
+});
+
+document.querySelectorAll(".sample-chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    const sample = chip.dataset.sample || "";
+    if (!sample) return;
+    els.description.value = `${els.description.value}${els.description.value ? " " : ""}${sample}`;
+    els.description.focus();
+  });
 });
 
 els.diagnoseForm.addEventListener("submit", async (event) => {
@@ -181,7 +234,7 @@ els.diagnoseForm.addEventListener("submit", async (event) => {
     return;
   }
 
-  setStatus(els.diagnoseStatus, "正在生成诊断报告...", "loading");
+  setStatus(els.diagnoseStatus, "正在生成处置单...", "loading");
 
   try {
     const response = await fetch("/diagnose", {
@@ -191,15 +244,23 @@ els.diagnoseForm.addEventListener("submit", async (event) => {
     });
     const data = await response.json();
 
-    if (!response.ok || !data.success) {
-      setStatus(els.diagnoseStatus, data.message || "诊断失败", "error");
+    if (!response.ok) {
+      setStatus(els.diagnoseStatus, data.message || "生成失败", "error");
       return;
     }
 
-    showResult(data);
-    setStatus(els.diagnoseStatus, `诊断完成，识别为 ${data.fault_code}`);
+    const woId = data.wo_id;
+    if (!data.success) {
+      setStatus(els.diagnoseStatus, `已登记工单 ${woId || ""}，请补充信息后重新提交`, "subtle");
+      loadRecentWorkOrders();
+      loadStats();
+      return;
+    }
+
+    setStatus(els.diagnoseStatus, `已生成工单 ${woId || ""}，正在打开处置单`, "subtle");
+    window.location.href = `/result?wo_id=${encodeURIComponent(woId || "")}`;
   } catch (error) {
-    setStatus(els.diagnoseStatus, "请求失败，请检查依赖和后端日志", "error");
+    setStatus(els.diagnoseStatus, "请求失败，请检查后端服务", "error");
   }
 });
 
@@ -230,10 +291,37 @@ els.queryForm.addEventListener("submit", async (event) => {
     els.querySuggestion.textContent = fmt(info.suggestion);
     els.queryParts.textContent = fmt(info.related_parts);
     els.querySafety.textContent = fmt(info.safety_notes);
+    els.queryReport.dataset.code = info.fault_code;
     setStatus(els.queryStatus, `${code} 查询成功`, "subtle");
   } catch (error) {
     setStatus(els.queryStatus, "查询失败，请检查接口是否可用", "error");
   }
 });
 
+els.queryReport?.addEventListener("click", () => {
+  const code = els.queryReport.dataset.code || "";
+  const fault = els.queryDescription.textContent || "";
+  els.description.value = `${fault}（故障代码 ${code}）`.trim();
+  els.description.focus();
+  setStatus(els.diagnoseStatus, "已填入故障描述，补充机台后提交", "subtle");
+  document.getElementById("diagnose-panel").scrollIntoView({ behavior: "smooth" });
+});
+
 loadStats();
+loadRecentWorkOrders();
+setupVoiceInput();
+
+// 新手引导：可关闭，关过就不再弹
+(function setupGuide() {
+  const guide = document.getElementById("guide-strip");
+  const guideBtn = document.getElementById("guide-dismiss");
+  if (!guide) return;
+  if (localStorage.getItem("wo-guide-dismissed") === "1") {
+    guide.remove();
+    return;
+  }
+  guideBtn?.addEventListener("click", () => {
+    localStorage.setItem("wo-guide-dismissed", "1");
+    guide.remove();
+  });
+})();

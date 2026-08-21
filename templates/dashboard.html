@@ -3,47 +3,63 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>历史分析看板</title>
+  <title>历史趋势看板</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Noto+Sans+SC:wght@400;500;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@600;700;800&family=Noto+Sans+SC:wght@400;500;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
 </head>
 <body>
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      <span class="brand-mark">间</span>
+      <div><strong>异常处置台</strong><small>装配线 · 车间</small></div>
+    </div>
+    <a class="sidebar-cta" href="/">+ 发起报障</a>
+    <nav class="sidebar-nav">
+      <a href="/"><span>处置台</span></a>
+      <a href="/work-orders"><span>工单看板</span></a>
+      <a href="/catalog"><span>故障字典</span></a>
+      <a href="/dashboard" class="active"><span>趋势看板</span></a>
+    </nav>
+    <div class="sidebar-foot"><span>安全提示</span><b>先停机 · 先断电 · 先隔离</b></div>
+  </aside>
+
   <div class="shell shell-wide">
-    <header class="masthead dashboard-head">
-      <div class="masthead-copy">
-        <p class="eyebrow">Analytics Dashboard</p>
-        <h1>历史分析看板</h1>
-        <p class="masthead-text">把趋势图、机台筛选、时间窗口和原始记录拆到一个独立页面里，让它更像真正的分析子系统，而不是附属展示区。</p>
-        <div class="masthead-actions">
-          <a class="button primary" href="/dashboard">刷新看板</a>
-          <a class="button secondary" href="/">返回诊断主页</a>
+    <header class="board-top">
+      <div class="board-title">
+        <p class="board-kicker">趋势分析</p>
+        <h1>历史趋势看板</h1>
+        <div class="board-badges">
+          <span>数据源：fault_records.csv</span>
         </div>
       </div>
-      <div class="masthead-rail">
-        <article class="rail-card">
-          <span class="rail-label">数据源</span>
-          <strong>`fault_records.csv`</strong>
-          <p>页面加载时自动读取，图表和记录表会随数据变化。</p>
-        </article>
-        <article class="rail-card">
-          <span class="rail-label">当前日期</span>
-          <strong>2026-08-19</strong>
-          <p>图表会根据记录中的最新时间回推最近 7 天和筛选窗口。</p>
-        </article>
+      <div class="board-status">
+        <div class="status-block">
+          <span>故障总数</span>
+          <strong id="overview-total-faults">--</strong>
+        </div>
+        <div class="status-block">
+          <span>总停机时长</span>
+          <strong id="overview-total-downtime">--</strong>
+        </div>
+        <div class="status-block">
+          <span>频发故障种类</span>
+          <strong id="overview-frequent-faults">--</strong>
+        </div>
       </div>
     </header>
 
-    <main class="dashboard-layout">
+    <main class="board-grid dashboard-grid">
       <section class="panel filter-panel">
         <div class="panel-head">
           <div>
-            <p class="panel-tag">筛选器</p>
-            <h2>调整分析范围</h2>
+            <p class="panel-tag">筛选</p>
+            <h2>分析范围</h2>
           </div>
         </div>
-        <form id="dashboard-filter-form" class="filter-grid">
+        <form id="dashboard-filter-form" class="filter-bar">
           <label class="field-block">
             <span>时间范围</span>
             <select id="days-filter" name="days">
@@ -53,7 +69,7 @@
             </select>
           </label>
           <label class="field-block">
-            <span>机台筛选</span>
+            <span>机台</span>
             <select id="machine-filter" name="machine_id">
               <option value="">全部机台</option>
             </select>
@@ -64,81 +80,53 @@
               <option value="">全部故障</option>
             </select>
           </label>
-          <div class="filter-actions">
+          <div class="form-toolbar">
             <button class="button primary" type="submit">应用筛选</button>
             <button class="button ghost" type="button" id="reset-filters">重置</button>
           </div>
         </form>
       </section>
 
-      <section class="panel overview-panel">
-        <div class="panel-head">
-          <div>
-            <p class="panel-tag">概览指标</p>
-            <h2>当前筛选摘要</h2>
+      <section class="panel charts-panel dashboard-charts">
+        <article class="chart-card">
+          <div class="panel-head">
+            <div>
+              <p class="panel-tag">频次</p>
+              <h2>每日故障次数</h2>
+            </div>
           </div>
-        </div>
-        <div class="snapshot-grid">
-          <article class="metric-card">
-            <span class="metric-label">故障总数</span>
-            <strong class="metric-value" id="overview-total-faults">--</strong>
-            <small>当前筛选范围</small>
-          </article>
-          <article class="metric-card">
-            <span class="metric-label">停机总时长</span>
-            <strong class="metric-value" id="overview-total-downtime">--</strong>
-            <small>单位：分钟</small>
-          </article>
-          <article class="metric-card">
-            <span class="metric-label">频发故障种类</span>
-            <strong class="metric-value" id="overview-frequent-faults">--</strong>
-            <small>出现次数 >= 3</small>
-          </article>
-          <article class="metric-card">
-            <span class="metric-label">涉及机台数</span>
-            <strong class="metric-value" id="overview-active-machines">--</strong>
-            <small>当前筛选结果</small>
-          </article>
-        </div>
-      </section>
+          <div class="echart-box" id="count-chart"></div>
+        </article>
 
-      <section class="panel charts-panel">
-        <div class="panel-head">
-          <div>
-            <p class="panel-tag">趋势分析</p>
-            <h2>图表视图</h2>
+        <article class="chart-card">
+          <div class="panel-head">
+            <div>
+              <p class="panel-tag">停机</p>
+              <h2>每日停机时长</h2>
+            </div>
           </div>
-        </div>
-        <div class="trend-grid">
-          <article class="chart-card">
-            <div class="chart-head">
-              <h3>每日故障次数</h3>
-              <span>按天统计</span>
+          <div class="echart-box" id="downtime-chart"></div>
+        </article>
+
+        <article class="chart-card">
+          <div class="panel-head">
+            <div>
+              <p class="panel-tag">近 7 日</p>
+              <h2>频发趋势</h2>
             </div>
-            <div class="bar-chart" id="count-chart"></div>
-          </article>
-          <article class="chart-card">
-            <div class="chart-head">
-              <h3>每日停机时长</h3>
-              <span>分钟</span>
+          </div>
+          <div class="echart-box" id="seven-day-chart"></div>
+        </article>
+
+        <article class="chart-card">
+          <div class="panel-head">
+            <div>
+              <p class="panel-tag">排行</p>
+              <h2>高频故障</h2>
             </div>
-            <div class="bar-chart downtime" id="downtime-chart"></div>
-          </article>
-          <article class="chart-card">
-            <div class="chart-head">
-              <h3>最近 7 天频发趋势</h3>
-              <span>动态回推</span>
-            </div>
-            <div class="line-chart" id="seven-day-chart"></div>
-          </article>
-          <article class="chart-card">
-            <div class="chart-head">
-              <h3>高频故障排行</h3>
-              <span>按次数和停机时长排序</span>
-            </div>
-            <div class="ranking-list" id="top-faults"></div>
-          </article>
-        </div>
+          </div>
+          <div class="echart-box" id="top-faults"></div>
+        </article>
       </section>
 
       <section class="panel records-panel">
@@ -164,7 +152,7 @@
             </thead>
             <tbody id="records-body">
               <tr>
-                <td colspan="7">正在加载记录...</td>
+                <td colspan="7">正在加载...</td>
               </tr>
             </tbody>
           </table>

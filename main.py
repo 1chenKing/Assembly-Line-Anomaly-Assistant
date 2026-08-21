@@ -1,3 +1,4 @@
+import json
 import os
 from datetime import datetime, timedelta
 from typing import Optional
@@ -26,6 +27,10 @@ STATIC_DIR = os.path.join(BASE_DIR, "static")
 TEMPLATE_DIR = os.path.join(BASE_DIR, "templates")
 INDEX_FILE = os.path.join(TEMPLATE_DIR, "index.html")
 DASHBOARD_FILE = os.path.join(TEMPLATE_DIR, "dashboard.html")
+RESULT_FILE = os.path.join(TEMPLATE_DIR, "result.html")
+WORK_ORDERS_PAGE = os.path.join(TEMPLATE_DIR, "work-orders.html")
+CATALOG_PAGE = os.path.join(TEMPLATE_DIR, "catalog.html")
+WORK_ORDERS_FILE = os.path.join(BASE_DIR, "data", "work_orders.json")
 DISTANCE_THRESHOLD = 1.1
 
 app = FastAPI(
@@ -94,6 +99,98 @@ def get_collection():
 
 
 COLLECTION = get_collection()
+LATEST_DIAGNOSIS = {}
+
+VALID_WO_STATUSES = ["待处理", "处理中", "已修复", "已关闭"]
+WORK_ORDER_STATUS_LABELS = {
+    "待处理": "待处理",
+    "处理中": "处理中",
+    "已修复": "已修复",
+    "已关闭": "已关闭",
+}
+
+
+def load_work_orders() -> list[dict]:
+    if not os.path.exists(WORK_ORDERS_FILE):
+        return []
+    try:
+        with open(WORK_ORDERS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def save_work_orders(orders: list[dict]) -> None:
+    os.makedirs(os.path.dirname(WORK_ORDERS_FILE), exist_ok=True)
+    with open(WORK_ORDERS_FILE, "w", encoding="utf-8") as f:
+        json.dump(orders, f, ensure_ascii=False, indent=2)
+
+
+def next_wo_id(orders: list[dict]) -> str:
+    today = datetime.now().strftime("%Y%m%d")
+    prefix = f"WO-{today}-"
+    seqs = []
+    for order in orders:
+        wid = str(order.get("wo_id") or "")
+        if wid.startswith(prefix):
+            tail = wid[len(prefix):]
+            if tail.isdigit():
+                seqs.append(int(tail))
+    seq = max(seqs) + 1 if seqs else 1
+    return f"{prefix}{seq:03d}"
+
+
+def create_work_order(result: dict) -> dict:
+    """把一次报障/诊断落成一张报修工单（自动生成工单号）。"""
+    orders = load_work_orders()
+    now = datetime.now().isoformat()
+    wo = {
+        "wo_id": next_wo_id(orders),
+        "created_at": result.get("timestamp", now),
+        "updated_at": now,
+        "description": result.get("user_description") or result.get("description") or "",
+        "machine_id": result.get("machine_id"),
+        "operator": result.get("operator"),
+        "fault_code": result.get("fault_code"),
+        "system": result.get("system"),
+        "severity": result.get("severity"),
+        "diagnosis": result.get("diagnosis"),
+        "diagnosis_sections": result.get("diagnosis_sections"),
+        "priority_alert": result.get("priority_alert"),
+        "message": result.get("message"),
+        "hint": result.get("hint"),
+        "basis": result.get("basis"),
+        "frequency": result.get("frequency"),
+        "retrieval": result.get("retrieval"),
+        "llm_usage": result.get("llm_usage"),
+        "status": "待处理",
+    }
+    orders.insert(0, wo)
+    save_work_orders(orders)
+    return wo
+
+
+def update_work_order_status(wo_id: str, status: str) -> Optional[dict]:
+    orders = load_work_orders()
+    for order in orders:
+        if order.get("wo_id") == wo_id:
+            order["status"] = status
+            order["updated_at"] = datetime.now().isoformat()
+            save_work_orders(orders)
+            return order
+    return None
+
+
+def work_order_summary(orders: list[dict]) -> dict:
+    today = datetime.now().strftime("%Y-%m-%d")
+    return {
+        "total": len(orders),
+        "pending": sum(1 for o in orders if o.get("status") == "待处理"),
+        "processing": sum(1 for o in orders if o.get("status") == "处理中"),
+        "resolved": sum(1 for o in orders if o.get("status") in ("已修复", "已关闭")),
+        "today_new": sum(1 for o in orders if str(o.get("created_at", "")).startswith(today)),
+    }
 
 
 def normalize_text(value) -> str:
@@ -320,6 +417,25 @@ def build_diagnosis_basis(fault_info: dict, matched_doc: Optional[str], distance
     }
 
 
+def build_fallback_diagnosis_text(fault_info: dict, frequency: Optional[dict]) -> str:
+    freq_text = "历史频次正常。"
+    if frequency and frequency.get("total_count", 0) > 0:
+        freq_text = (
+            f"历史次数：{frequency['total_count']}。\n"
+            f"最近7天：{frequency['last_7_days']}。\n"
+            f"平均停机：{frequency['avg_downtime_min']} 分钟。"
+        )
+
+    return "\n".join([
+        f"故障判断：识别到 {fault_info.get('fault_code', '--')}，请优先核对现场状态。",
+        f"可能原因：{normalize_text(fault_info.get('cause')) or '暂无。'}",
+        f"处理步骤：{normalize_text(fault_info.get('suggestion')) or '暂无。'}",
+        f"安全提醒：{normalize_text(fault_info.get('safety_notes')) or '停机后再检修。'}",
+        f"所需工具：{normalize_text(fault_info.get('tools_needed')) or '按现场配置。'}",
+        f"历史判断：{freq_text}",
+    ])
+
+
 def get_machine_options(df: pd.DataFrame) -> list[str]:
     if df.empty or "machine_id" not in df.columns:
         return []
@@ -452,22 +568,46 @@ class DiagnoseRequest(BaseModel):
     operator: Optional[str] = Field(None, description="操作员")
 
 
+class WorkOrderUpdate(BaseModel):
+    status: str = Field(..., description="目标状态")
+
+
 @app.post("/diagnose")
 def diagnose(request: DiagnoseRequest):
+    global LATEST_DIAGNOSIS
     fault_code, matched_doc, distance, doc_id = recognize_fault(request.description)
     if fault_code is None:
-        return {
+        result = {
             "success": False,
             "message": "未能识别该故障，请补充设备、报警值、异味异响等信息。",
             "hint": "建议补充更详细的现场描述。",
+            "description": request.description,
+            "machine_id": request.machine_id,
+            "operator": request.operator,
+            "timestamp": datetime.now().isoformat(),
         }
+        wo = create_work_order(result)
+        result["wo_id"] = wo["wo_id"]
+        result["work_order_status"] = wo["status"]
+        LATEST_DIAGNOSIS = result
+        return result
 
     fault_info = FAULT_DATA.get(fault_code)
     if fault_info is None:
-        return {
+        result = {
             "success": False,
             "message": f"已识别故障代码 {fault_code}，但基础数据缺失。",
+            "description": request.description,
+            "machine_id": request.machine_id,
+            "operator": request.operator,
+            "fault_code": fault_code,
+            "timestamp": datetime.now().isoformat(),
         }
+        wo = create_work_order(result)
+        result["wo_id"] = wo["wo_id"]
+        result["work_order_status"] = wo["status"]
+        LATEST_DIAGNOSIS = result
+        return result
 
     frequency = analyze_frequency(fault_code, request.machine_id)
     basis = build_diagnosis_basis(fault_info, matched_doc, distance, frequency, doc_id)
@@ -513,15 +653,19 @@ tools_needed: {fault_info.get('tools_needed')}
 """
 
     llm_reply, usage = call_llm(system_prompt, user_prompt)
+    if llm_reply.startswith("[LLM failed]") or llm_reply.startswith("[LLM timeout]") or llm_reply.startswith("[LLM exception]"):
+        llm_reply = build_fallback_diagnosis_text(fault_info, frequency)
     diagnosis_sections = parse_diagnosis_sections(llm_reply, fault_info, frequency)
     priority_alert = build_priority_alert(fault_info, frequency)
-
-    return {
+    result = {
         "success": True,
         "fault_code": fault_code,
         "severity": normalize_text(fault_info.get("severity")),
         "system": normalize_text(fault_info.get("system")),
         "description": normalize_text(fault_info.get("description")),
+        "user_description": request.description,
+        "machine_id": request.machine_id,
+        "operator": request.operator,
         "diagnosis": llm_reply,
         "diagnosis_sections": diagnosis_sections,
         "priority_alert": priority_alert,
@@ -534,6 +678,11 @@ tools_needed: {fault_info.get('tools_needed')}
         "llm_usage": usage,
         "timestamp": datetime.now().isoformat(),
     }
+    wo = create_work_order(result)
+    result["wo_id"] = wo["wo_id"]
+    result["work_order_status"] = wo["status"]
+    LATEST_DIAGNOSIS = result
+    return result
 
 
 @app.get("/query")
@@ -547,6 +696,7 @@ def query(fault_code: str = Query(..., description="故障代码，例如 E2045"
 @app.get("/stats")
 def stats():
     history_df = load_history_df()
+    orders = load_work_orders()
     return {
         "knowledge_base": {
             "available": COLLECTION is not None,
@@ -555,6 +705,7 @@ def stats():
         "fault_data_count": len(FAULT_DATA),
         "history_records": int(len(history_df)),
         "llm_configured": not API_KEY.startswith("sk-xxx"),
+        "work_orders": work_order_summary(orders),
     }
 
 
@@ -586,11 +737,146 @@ def analytics_records(
     return get_records_payload(days=days, machine_id=machine_id, fault_code=fault_code, limit=limit)
 
 
+@app.get("/diagnosis/latest")
+def latest_diagnosis(wo_id: Optional[str] = Query(None, description="指定工单号回查")):
+    if wo_id:
+        for order in load_work_orders():
+            if order.get("wo_id") == wo_id:
+                return {
+                    "success": bool(order.get("fault_code")),
+                    "wo_id": order.get("wo_id"),
+                    "work_order_status": order.get("status"),
+                    "fault_code": order.get("fault_code"),
+                    "severity": order.get("severity"),
+                    "system": order.get("system"),
+                    "description": order.get("description"),
+                    "diagnosis": order.get("diagnosis"),
+                    "diagnosis_sections": order.get("diagnosis_sections"),
+                    "priority_alert": order.get("priority_alert"),
+                    "basis": order.get("basis"),
+                    "frequency": order.get("frequency"),
+                    "retrieval": order.get("retrieval"),
+                    "message": order.get("message"),
+                    "hint": order.get("hint"),
+                    "timestamp": order.get("created_at"),
+                }
+        raise HTTPException(status_code=404, detail=f"Work order '{wo_id}' not found")
+    if not LATEST_DIAGNOSIS:
+        raise HTTPException(status_code=404, detail="No diagnosis yet")
+    return LATEST_DIAGNOSIS
+
+
+def get_machine_options_from_orders(orders: list[dict]) -> list[str]:
+    return sorted({str(o.get("machine_id") or "") for o in orders if o.get("machine_id")})
+
+
+@app.get("/api/work-orders")
+def list_work_orders(
+    status: Optional[str] = Query(None, description="工单状态筛选"),
+    machine_id: Optional[str] = Query(None, description="机台筛选"),
+    operator: Optional[str] = Query(None, description="报修人筛选"),
+    fault_code: Optional[str] = Query(None, description="故障代码筛选"),
+    limit: int = Query(50, ge=1, le=200),
+):
+    orders = load_work_orders()
+    filtered = orders
+    if status:
+        filtered = [o for o in filtered if o.get("status") == status]
+    if machine_id:
+        filtered = [o for o in filtered if o.get("machine_id") == machine_id]
+    if operator:
+        filtered = [o for o in filtered if o.get("operator") == operator]
+    if fault_code:
+        filtered = [o for o in filtered if str(o.get("fault_code") or "").upper() == fault_code.upper()]
+
+    summary = work_order_summary(orders)
+    return {
+        "summary": summary,
+        "filters": {"status": status, "machine_id": machine_id, "operator": operator, "fault_code": fault_code, "limit": limit},
+        "status_options": VALID_WO_STATUSES,
+        "machine_options": get_machine_options_from_orders(orders),
+        "operator_options": sorted({str(o.get("operator") or "") for o in orders if o.get("operator")}),
+        "total": len(filtered),
+        "orders": filtered[:limit],
+    }
+
+
+@app.get("/api/work-orders/{wo_id}")
+def get_work_order(wo_id: str):
+    for order in load_work_orders():
+        if order.get("wo_id") == wo_id:
+            return {"found": True, "order": order}
+    raise HTTPException(status_code=404, detail=f"Work order '{wo_id}' not found")
+
+
+@app.patch("/api/work-orders/{wo_id}")
+def patch_work_order(wo_id: str, body: WorkOrderUpdate):
+    if body.status not in VALID_WO_STATUSES:
+        raise HTTPException(status_code=400, detail=f"非法状态，允许：{', '.join(VALID_WO_STATUSES)}")
+    updated = update_work_order_status(wo_id, body.status)
+    if updated is None:
+        raise HTTPException(status_code=404, detail=f"Work order '{wo_id}' not found")
+    return {"success": True, "order": updated}
+
+
+@app.get("/api/catalog")
+def catalog(q: Optional[str] = Query(None, description="按代码/系统/关键词搜索")):
+    items = []
+    for code, info in FAULT_DATA.items():
+        card = {
+            "fault_code": info.get("fault_code"),
+            "system": info.get("system"),
+            "severity": info.get("severity"),
+            "description": info.get("description"),
+            "cause": info.get("cause"),
+            "suggestion": info.get("suggestion"),
+            "related_parts": info.get("related_parts"),
+            "safety_notes": info.get("safety_notes"),
+            "tools_needed": info.get("tools_needed"),
+        }
+        items.append(card)
+
+    if q:
+        needle = q.strip().lower()
+        items = [item for item in items if needle in str(item.get("fault_code") or "").lower()
+                 or needle in str(item.get("system") or "").lower()
+                 or needle in str(item.get("description") or "").lower()
+                 or needle in str(item.get("cause") or "").lower()
+                 or needle in str(item.get("suggestion") or "").lower()]
+
+    severity_count = {"高": 0, "中": 0, "低": 0}
+    for item in items:
+        sev = str(item.get("severity") or "").strip()
+        if sev in severity_count:
+            severity_count[sev] += 1
+
+    return {
+        "total": len(items),
+        "severity_count": severity_count,
+        "items": items,
+    }
+
+
 @app.get("/dashboard", include_in_schema=False)
 def dashboard():
     return FileResponse(DASHBOARD_FILE)
 
 
+@app.get("/result", include_in_schema=False)
+def result_page():
+    return FileResponse(RESULT_FILE)
+
+
 @app.get("/", include_in_schema=False)
 def frontend():
     return FileResponse(INDEX_FILE)
+
+
+@app.get("/work-orders", include_in_schema=False)
+def work_orders_page():
+    return FileResponse(WORK_ORDERS_PAGE)
+
+
+@app.get("/catalog", include_in_schema=False)
+def catalog_page():
+    return FileResponse(CATALOG_PAGE)

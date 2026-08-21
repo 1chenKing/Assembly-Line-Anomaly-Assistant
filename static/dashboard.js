@@ -13,13 +13,15 @@ const els = {
   overviewTotalFaults: document.getElementById("overview-total-faults"),
   overviewTotalDowntime: document.getElementById("overview-total-downtime"),
   overviewFrequentFaults: document.getElementById("overview-frequent-faults"),
-  overviewActiveMachines: document.getElementById("overview-active-machines"),
-  countChart: document.getElementById("count-chart"),
-  downtimeChart: document.getElementById("downtime-chart"),
-  sevenDayChart: document.getElementById("seven-day-chart"),
-  topFaults: document.getElementById("top-faults"),
   recordsBody: document.getElementById("records-body"),
   recordsTotal: document.getElementById("records-total")
+};
+
+const chartRefs = {
+  count: echarts.init(document.getElementById("count-chart")),
+  downtime: echarts.init(document.getElementById("downtime-chart")),
+  sevenDay: echarts.init(document.getElementById("seven-day-chart")),
+  ranking: echarts.init(document.getElementById("top-faults"))
 };
 
 function fillSelect(select, options, placeholder) {
@@ -34,69 +36,138 @@ function fillSelect(select, options, placeholder) {
   select.value = current || "";
 }
 
-function renderTrendBars(container, items, valueKey, labelSuffix = "") {
-  container.innerHTML = "";
-  if (!items || !items.length) {
-    container.innerHTML = `<p class="chart-empty">暂无趋势数据</p>`;
-    return;
-  }
+function chartBaseOption() {
+  return {
+    backgroundColor: "transparent",
+    textStyle: {
+      color: "#eef2f6",
+      fontFamily: "Space Grotesk, Noto Sans SC, sans-serif"
+    },
+    grid: {
+      left: 48,
+      right: 18,
+      top: 36,
+      bottom: 36
+    },
+    tooltip: {
+      trigger: "axis",
+      backgroundColor: "rgba(13, 17, 21, 0.96)",
+      borderColor: "rgba(190, 205, 220, 0.3)",
+      textStyle: { color: "#eef2f6" }
+    },
+    xAxis: {
+      type: "category",
+      axisLine: { lineStyle: { color: "rgba(190, 205, 220, 0.35)" } },
+      axisLabel: { color: "#a9b8c6" }
+    },
+    yAxis: {
+      type: "value",
+      splitLine: { lineStyle: { color: "rgba(190, 205, 220, 0.14)" } },
+      axisLabel: { color: "#a9b8c6" }
+    }
+  };
+}
 
-  const maxValue = Math.max(...items.map((item) => Number(item[valueKey] || 0)), 1);
-  items.forEach((item) => {
-    const row = document.createElement("div");
-    row.className = "bar-row";
-    row.innerHTML = `
-      <div class="bar-meta">
-        <span>${item.date}</span>
-        <strong>${item[valueKey]}${labelSuffix}</strong>
-      </div>
-      <div class="bar-track">
-        <div class="bar-fill" style="width:${(Number(item[valueKey] || 0) / maxValue) * 100}%"></div>
-      </div>
-    `;
-    container.appendChild(row);
+function renderCountChart(items) {
+  const option = chartBaseOption();
+  chartRefs.count.setOption({
+    ...option,
+    xAxis: { ...option.xAxis, data: items.map((item) => item.date.slice(5)) },
+    series: [{
+      name: "故障次数",
+      type: "bar",
+      barWidth: 24,
+      data: items.map((item) => item.count),
+      itemStyle: {
+        borderRadius: [8, 8, 0, 0],
+        color: "#f6b73c"
+      }
+    }]
   });
 }
 
-function renderLineChart(container, dates, counts) {
-  container.innerHTML = "";
-  if (!dates || !dates.length) {
-    container.innerHTML = `<p class="chart-empty">暂无 7 天趋势数据</p>`;
-    return;
-  }
-
-  const max = Math.max(...counts, 1);
-  dates.forEach((date, index) => {
-    const node = document.createElement("div");
-    node.className = "line-node";
-    const height = 28 + (counts[index] / max) * 86;
-    node.innerHTML = `
-      <div class="line-value">${counts[index]}</div>
-      <div class="line-stick" style="height:${height}px"></div>
-      <span>${date.slice(5)}</span>
-    `;
-    container.appendChild(node);
+function renderDowntimeChart(items) {
+  const option = chartBaseOption();
+  chartRefs.downtime.setOption({
+    ...option,
+    xAxis: { ...option.xAxis, data: items.map((item) => item.date.slice(5)) },
+    series: [{
+      name: "停机时长",
+      type: "bar",
+      barWidth: 24,
+      data: items.map((item) => item.downtime),
+      itemStyle: {
+        borderRadius: [8, 8, 0, 0],
+        color: "#6aa6ff"
+      }
+    }]
   });
 }
 
-function renderTopFaults(items) {
-  els.topFaults.innerHTML = "";
-  if (!items || !items.length) {
-    els.topFaults.innerHTML = `<p class="chart-empty">暂无排行数据</p>`;
-    return;
-  }
+function renderSevenDayChart(dates, counts) {
+  const option = chartBaseOption();
+  chartRefs.sevenDay.setOption({
+    ...option,
+    xAxis: { ...option.xAxis, data: dates.map((date) => date.slice(5)) },
+    series: [{
+      name: "7天频发",
+      type: "line",
+      smooth: true,
+      data: counts,
+      symbolSize: 8,
+      lineStyle: { color: "#35d99a", width: 3 },
+      itemStyle: { color: "#35d99a" },
+      areaStyle: { color: "rgba(53, 217, 154, 0.18)" }
+    }]
+  });
+}
 
-  items.forEach((item, index) => {
-    const card = document.createElement("div");
-    card.className = "ranking-item";
-    card.innerHTML = `
-      <div class="ranking-order">${index + 1}</div>
-      <div class="ranking-main">
-        <strong>${item.fault_code}</strong>
-        <span>出现 ${item.count} 次 · 停机 ${item.downtime} 分钟</span>
-      </div>
-    `;
-    els.topFaults.appendChild(card);
+function renderRankingChart(items) {
+  chartRefs.ranking.setOption({
+    backgroundColor: "transparent",
+    textStyle: {
+      color: "#eef2f6",
+      fontFamily: "Space Grotesk, Noto Sans SC, sans-serif"
+    },
+    grid: {
+      left: 88,
+      right: 30,
+      top: 24,
+      bottom: 24
+    },
+    tooltip: {
+      trigger: "axis",
+      axisPointer: { type: "shadow" },
+      backgroundColor: "rgba(13, 17, 21, 0.96)",
+      borderColor: "rgba(190, 205, 220, 0.3)",
+      textStyle: { color: "#eef2f6" }
+    },
+    xAxis: {
+      type: "value",
+      splitLine: { lineStyle: { color: "rgba(190, 205, 220, 0.14)" } },
+      axisLabel: { color: "#a9b8c6" }
+    },
+    yAxis: {
+      type: "category",
+      data: items.map((item) => item.fault_code).reverse(),
+      axisLine: { lineStyle: { color: "rgba(190, 205, 220, 0.35)" } },
+      axisLabel: { color: "#a9b8c6" }
+    },
+    series: [{
+      name: "出现次数",
+      type: "bar",
+      data: items.map((item) => item.count).reverse(),
+      barWidth: 18,
+      itemStyle: {
+        borderRadius: [0, 8, 8, 0],
+        color: "#f0a12c"
+      },
+      label: {
+        show: true,
+        position: "right",
+        color: "#eef2f6"
+      }
+    }]
   });
 }
 
@@ -127,13 +198,10 @@ function updateOverview(overview) {
   els.overviewTotalFaults.textContent = overview.total_faults ?? "--";
   els.overviewTotalDowntime.textContent = overview.total_downtime ?? "--";
   els.overviewFrequentFaults.textContent = overview.frequent_faults ?? "--";
-  els.overviewActiveMachines.textContent = overview.active_machines ?? "--";
 }
 
 async function loadTrends() {
-  const params = new URLSearchParams({
-    days: String(state.days)
-  });
+  const params = new URLSearchParams({ days: String(state.days) });
   if (state.machine_id) params.set("machine_id", state.machine_id);
 
   const response = await fetch(`/analytics/trends?${params.toString()}`);
@@ -145,10 +213,10 @@ async function loadTrends() {
   els.faultFilter.value = state.fault_code;
 
   updateOverview(data.overview || {});
-  renderTrendBars(els.countChart, data.daily_counts, "count");
-  renderTrendBars(els.downtimeChart, data.daily_downtime, "downtime", " 分钟");
-  renderLineChart(els.sevenDayChart, data.last_7_days?.dates || [], data.last_7_days?.counts || []);
-  renderTopFaults(data.top_faults || []);
+  renderCountChart(data.daily_counts || []);
+  renderDowntimeChart(data.daily_downtime || []);
+  renderSevenDayChart(data.last_7_days?.dates || [], data.last_7_days?.counts || []);
+  renderRankingChart(data.top_faults || []);
 }
 
 async function loadRecords() {
@@ -162,12 +230,8 @@ async function loadRecords() {
   const response = await fetch(`/analytics/records?${params.toString()}`);
   const data = await response.json();
 
-  if (!state.machine_id) {
-    fillSelect(els.machineFilter, data.machine_options || [], "全部机台");
-  }
-  if (!state.fault_code) {
-    fillSelect(els.faultFilter, data.fault_options || [], "全部故障");
-  }
+  if (!state.machine_id) fillSelect(els.machineFilter, data.machine_options || [], "全部机台");
+  if (!state.fault_code) fillSelect(els.faultFilter, data.fault_options || [], "全部故障");
   els.machineFilter.value = state.machine_id;
   els.faultFilter.value = state.fault_code;
   renderRecords(data.records || [], data.total || 0);
@@ -177,11 +241,7 @@ async function refreshDashboard() {
   try {
     await Promise.all([loadTrends(), loadRecords()]);
   } catch (error) {
-    els.countChart.innerHTML = `<p class="chart-empty">趋势数据读取失败</p>`;
-    els.downtimeChart.innerHTML = `<p class="chart-empty">趋势数据读取失败</p>`;
-    els.sevenDayChart.innerHTML = `<p class="chart-empty">趋势数据读取失败</p>`;
-    els.topFaults.innerHTML = `<p class="chart-empty">趋势数据读取失败</p>`;
-    els.recordsBody.innerHTML = `<tr><td colspan="7">记录读取失败</td></tr>`;
+    els.recordsBody.innerHTML = `<tr><td colspan="7">趋势数据读取失败</td></tr>`;
   }
 }
 
@@ -201,6 +261,10 @@ els.resetFilters.addEventListener("click", () => {
   els.machineFilter.value = "";
   els.faultFilter.value = "";
   refreshDashboard();
+});
+
+window.addEventListener("resize", () => {
+  Object.values(chartRefs).forEach((chart) => chart.resize());
 });
 
 refreshDashboard();
